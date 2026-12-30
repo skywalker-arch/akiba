@@ -1,12 +1,16 @@
 import { FormEvent, useState } from "react";
-import { Link, Navigate, useNavigate } from "react-router";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
 import { AkibaLogo } from "../components/akiba-logo";
 import { useAuth } from "../context/auth-context";
 import { authApi } from "../lib/api";
+import { safeNextPath } from "../lib/navigation";
 
 export function LoginPage() {
   const { isAuthenticated, login } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const rawNext = searchParams.get("next");
+  const nextPath = safeNextPath(rawNext);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -16,7 +20,7 @@ export function LoginPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   if (isAuthenticated) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to={nextPath} replace />;
   }
 
   function validateForm() {
@@ -52,7 +56,7 @@ export function LoginPage() {
     try {
       const result = await authApi.login({ email: email.trim(), password });
       login(result.accessToken);
-      navigate("/dashboard", { replace: true });
+      navigate(nextPath, { replace: true });
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : "Login failed");
     } finally {
@@ -89,10 +93,11 @@ export function LoginPage() {
               }}
               placeholder="you@example.com"
               aria-invalid={Boolean(emailError)}
+              aria-describedby={emailError ? "login-email-error" : undefined}
               autoComplete="email"
               required
             />
-            {emailError ? <p className="field-error">{emailError}</p> : null}
+            {emailError ? <p id="login-email-error" className="field-error" role="alert">{emailError}</p> : null}
           </div>
 
           <div className="field-group">
@@ -112,6 +117,7 @@ export function LoginPage() {
                 minLength={8}
                 placeholder="Enter your password"
                 aria-invalid={Boolean(passwordError)}
+                aria-describedby={passwordError ? "login-password-error" : undefined}
                 autoComplete="current-password"
                 required
               />
@@ -124,10 +130,10 @@ export function LoginPage() {
                 {showPassword ? "Hide" : "Show"}
               </button>
             </div>
-            {passwordError ? <p className="field-error">{passwordError}</p> : null}
+            {passwordError ? <p id="login-password-error" className="field-error" role="alert">{passwordError}</p> : null}
           </div>
 
-          {error ? <p className="error-text auth-form-error">{error}</p> : null}
+          {error ? <p className="error-text auth-form-error" role="alert">{error}</p> : null}
 
           <button className="button auth-submit" type="submit" disabled={isSubmitting}>
             {isSubmitting ? "Signing in..." : "Sign in"}
@@ -135,7 +141,10 @@ export function LoginPage() {
         </form>
 
         <p className="auth-switcher">
-          Don&apos;t have an account? <Link to="/register">Create account</Link>
+          Don&apos;t have an account? <Link to={`/register${rawNext ? `?next=${encodeURIComponent(nextPath)}` : ""}`}>Create account</Link>
+        </p>
+        <p className="auth-switcher auth-switcher--home">
+          <Link to="/">Back to home</Link>
         </p>
       </div>
     </section>

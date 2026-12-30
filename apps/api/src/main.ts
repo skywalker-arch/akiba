@@ -1,6 +1,8 @@
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
+import { securityHeaders } from './common/security-headers.middleware';
 import { parseOrigins } from './config/cors';
 
 async function bootstrap() {
@@ -14,7 +16,16 @@ async function bootstrap() {
     throw new Error('JWT_SECRET is not set');
   }
 
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+
+  // Set TRUST_PROXY (e.g. "1") when running behind a reverse proxy so rate
+  // limiting sees the real client IP instead of the proxy's address.
+  if (process.env.TRUST_PROXY) {
+    const hops = Number(process.env.TRUST_PROXY);
+    app.set('trust proxy', Number.isNaN(hops) ? process.env.TRUST_PROXY : hops);
+  }
+
+  app.use(securityHeaders);
 
   app.useGlobalPipes(
     new ValidationPipe({
@@ -28,9 +39,20 @@ async function bootstrap() {
 
   app.enableCors({
     origin: (origin, callback) => {
-      const normalizedOrigin = origin ? new URL(origin).origin : origin;
+      if (!origin) {
+        callback(null, true);
+        return;
+      }
 
-      if (!origin || allowedOrigins.includes(normalizedOrigin)) {
+      let normalizedOrigin: string | null = null;
+
+      try {
+        normalizedOrigin = new URL(origin).origin;
+      } catch {
+        normalizedOrigin = null;
+      }
+
+      if (normalizedOrigin && allowedOrigins.includes(normalizedOrigin)) {
         callback(null, true);
         return;
       }

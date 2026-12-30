@@ -3,21 +3,33 @@ import { Link } from "react-router";
 import { AppIcon } from "../components/app-icon";
 import { useAuth } from "../context/auth-context";
 import { useToast } from "../context/toast-context";
-import { financeApi, groupsApi, notificationsApi, usersApi } from "../lib/api";
-import type { GroupSavingsGoal, GroupSummary, Transaction, UserProfile } from "../types/api";
-
-const formatMoney = (amount: number, currency = "KES") =>
-  `${currency} ${amount.toLocaleString("en-KE", {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  })}`;
+import { Avatar, GroupAvatar } from "../components/avatar";
+import { EmptyState } from "../components/empty-state";
+import { financeApi, groupsApi, notificationsApi, schedulesApi, usersApi } from "../lib/api";
+import type {
+  ContributionObligation,
+  GroupSavingsGoal,
+  GroupSummary,
+  Transaction,
+  UserProfile,
+} from "../types/api";
+import { describeDue, formatMoney } from "../lib/format";
+import { statusPillClass, transactionStatusLabels } from "../lib/transactions";
+import "../styles/brand.css";
 
 type DashboardPayload = {
   me: UserProfile;
   myGroups: GroupSummary[];
   activity: Transaction[];
+  activityFailed: boolean;
   managedGoals: Array<GroupSavingsGoal & { groupName: string; groupId: string }>;
+  obligations: ContributionObligation[];
+  goalsByGroup: Record<string, GroupSavingsGoal[]>;
+  memberCounts: Record<string, number>;
 };
+
+// Totals are computed from the most recent transactions; the API caps this at 1000.
+const TRANSACTION_LIMIT = 1000;
 
 type PendingActionIcon = "review" | "clock" | "groups";
 type CenterActionIcon = "plus" | "activity" | "profile" | "review";
@@ -66,12 +78,17 @@ function deriveSignedAmount(transaction: Transaction) {
 }
 
 export function DashboardPage() {
-  const { token, logout } = useAuth();
+  const { token } = useAuth();
   const { show: showToast } = useToast();
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [groups, setGroups] = useState<GroupSummary[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [activityFailed, setActivityFailed] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const [managedGoals, setManagedGoals] = useState<Array<GroupSavingsGoal & { groupName: string; groupId: string }>>([]);
+  const [obligations, setObligations] = useState<ContributionObligation[]>([]);
+  const [goalsByGroup, setGoalsByGroup] = useState<Record<string, GroupSavingsGoal[]>>({});
+  const [memberCounts, setMemberCounts] = useState<Record<string, number>>({});
   const [isMarkingAllNotifications, setIsMarkingAllNotifications] = useState(false);
   const [milestonePriorityFilter, setMilestonePriorityFilter] = useState<"ALL" | "CRITICAL" | "OVERDUE">("ALL");
   const [milestoneGroupFilter, setMilestoneGroupFilter] = useState<string>("ALL");
@@ -79,33 +96,64 @@ export function DashboardPage() {
   const [isLoading, setIsLoading] = useState(true);
 
   const loadDashboard = useCallback(async (currentToken: string): Promise<DashboardPayload> => {
-    const [me, myGroups, activity] = await Promise.all([
+    const [me, myGroups, activityResult, obligations] = await Promise.all([
       usersApi.getMe(currentToken),
       groupsApi.getMyGroups(currentToken),
-      financeApi.getUserTransactions(currentToken).catch(() => []),
+      financeApi
+        .getUserTransactions(currentToken, { limit: TRANSACTION_LIMIT })
+        .then((items) => ({ items, failed: false }))
+        .catch(() => ({ items: [] as Transaction[], failed: true })),
+      Promise.all([
+        schedulesApi.getMyObligations(currentToken, { status: "PENDING", limit: 50 }),
+        schedulesApi.getMyObligations(currentToken, { status: "OVERDUE", limit: 50 }),
+      ])
+        .then(([pending, overdue]) => [...overdue, ...pending])
+        .catch(() => [] as ContributionObligation[]),
     ]);
+    const activity = activityResult.items;
+    const activityFailed = activityResult.failed;
 
     const managedMemberships = myGroups.filter(
       (item) => item.status === "ACTIVE" && (item.role === "OWNER" || item.role === "ADMIN"),
     );
 
-    const goalsByGroup = await Promise.all(
-      managedMemberships.map(async (membership) => {
-        const goals = await groupsApi
-          .getGroupGoals(currentToken, membership.group.id)
-          .catch(() => [] as GroupSavingsGoal[]);
+    const activeMemberships = myGroups.filter((item) => item.status === "ACTIVE");
+    const snapshotMemberships = activeMemberships.slice(0, 12);
 
-        return goals.map((goal) => ({
-          ...goal,
-          groupName: membership.group.name,
-          groupId: membership.group.id,
-        }));
+    const perGroup = await Promise.all(
+      snapshotMemberships.map(async (membership) => {
+        const [goals, details] = await Promise.all([
+          groupsApi
+            .getGroupGoals(currentToken, membership.group.id)
+            .catch(() => [] as GroupSavingsGoal[]),
+          groupsApi.getGroupById(currentToken, membership.group.id).catch(() => null),
+        ]);
+
+        return { membership, goals, memberCount: details?.memberCount };
       }),
     );
 
-    const managedGoals = goalsByGroup.flat();
+    const goalsByGroup: Record<string, GroupSavingsGoal[]> = {};
+    const memberCounts: Record<string, number> = {};
+    perGroup.forEach(({ membership, goals, memberCount }) => {
+      goalsByGroup[membership.group.id] = goals;
+      if (memberCount !== undefined) {
+        memberCounts[membership.group.id] = memberCount;
+      }
+    });
 
-    return { me, myGroups, activity, managedGoals };
+    const managedIds = new Set(managedMemberships.map((item) => item.group.id));
+    const managedGoals = perGroup
+      .filter(({ membership }) => managedIds.has(membership.group.id))
+      .flatMap(({ membership, goals }) =>
+        goals.map((goal) => ({
+          ...goal,
+          groupName: membership.group.name,
+          groupId: membership.group.id,
+        })),
+      );
+
+    return { me, myGroups, activity, activityFailed, managedGoals, obligations, goalsByGroup, memberCounts };
   }, []);
 
   useEffect(() => {
@@ -118,8 +166,20 @@ export function DashboardPage() {
     let isMounted = true;
 
     async function hydrateDashboard() {
+      setError(null);
+      setIsLoading(true);
+
       try {
-        const { me, myGroups, activity, managedGoals: fetchedGoals } = await loadDashboard(activeToken);
+        const {
+          me,
+          myGroups,
+          activity,
+          activityFailed: didActivityFail,
+          managedGoals: fetchedGoals,
+          obligations: fetchedObligations,
+          goalsByGroup: fetchedGoalsByGroup,
+          memberCounts: fetchedMemberCounts,
+        } = await loadDashboard(activeToken);
 
         if (!isMounted) {
           return;
@@ -128,18 +188,17 @@ export function DashboardPage() {
         setProfile(me);
         setGroups(myGroups);
         setTransactions(activity);
+        setActivityFailed(didActivityFail);
         setManagedGoals(fetchedGoals);
+        setObligations(fetchedObligations);
+        setGoalsByGroup(fetchedGoalsByGroup);
+        setMemberCounts(fetchedMemberCounts);
       } catch (loadError) {
         if (!isMounted) {
           return;
         }
 
-        const message = loadError instanceof Error ? loadError.message : "Failed to load dashboard";
-        setError(message);
-
-        if (message.toLowerCase().includes("unauthorized")) {
-          logout();
-        }
+        setError(loadError instanceof Error ? loadError.message : "Failed to load dashboard");
       } finally {
         if (isMounted) {
           setIsLoading(false);
@@ -152,33 +211,10 @@ export function DashboardPage() {
     return () => {
       isMounted = false;
     };
-  }, [loadDashboard, logout, token]);
+  }, [loadDashboard, token, reloadKey]);
 
-  async function handleRetry() {
-    if (!token) {
-      return;
-    }
-
-    const activeToken = token;
-
-    setError(null);
-    setIsLoading(true);
-
-    try {
-      const { me, myGroups, activity, managedGoals: fetchedGoals } = await loadDashboard(activeToken);
-      setProfile(me);
-      setGroups(myGroups);
-      setTransactions(activity);
-      setManagedGoals(fetchedGoals);
-    } catch (loadError) {
-      const message = loadError instanceof Error ? loadError.message : "Failed to load dashboard";
-      setError(message);
-      if (message.toLowerCase().includes("unauthorized")) {
-        logout();
-      }
-    } finally {
-      setIsLoading(false);
-    }
+  function handleRetry() {
+    setReloadKey((current) => current + 1);
   }
 
   const summary = useMemo(() => {
@@ -550,6 +586,34 @@ export function DashboardPage() {
 
   const recentActivity = transactions.slice(0, 8);
 
+  const nextObligation = useMemo(() => {
+    return [...obligations].sort(
+      (left, right) => new Date(left.dueDate).getTime() - new Date(right.dueDate).getTime(),
+    )[0];
+  }, [obligations]);
+  const overdueCount = obligations.filter((item) => item.status === "OVERDUE").length;
+  const attentionCount = overdueCount + summary.pendingFinancialEvents;
+  const activeMembershipList = groups.filter((item) => item.status === "ACTIVE");
+  const firstGroupId = nextObligation?.schedule.group.id ?? activeMembershipList[0]?.group.id;
+  const firstManagedGroupId = groups.find(
+    (item) => item.status === "ACTIVE" && item.role !== "MEMBER",
+  )?.group.id;
+  const thisMonthKey = `${new Date().getFullYear()}-${new Date().getMonth()}`;
+  const thisMonthByGroup = transactions.reduce<Record<string, number>>((acc, item) => {
+    const groupId = item.wallet.group?.id;
+    const date = new Date(item.occurredAt);
+    if (
+      groupId &&
+      item.type === "CONTRIBUTION" &&
+      item.status === "POSTED" &&
+      `${date.getFullYear()}-${date.getMonth()}` === thisMonthKey
+    ) {
+      acc[groupId] = (acc[groupId] ?? 0) + Number(item.amount || 0);
+    }
+    return acc;
+  }, {});
+  const hasAnyGoal = Object.values(goalsByGroup).some((list) => list.length > 0);
+
   if (isLoading) {
     return (
       <section className="dashboard-page dashboard-page--loading" aria-busy="true" aria-live="polite">
@@ -582,30 +646,88 @@ export function DashboardPage() {
 
   return (
     <section className="dashboard-page">
-      <header className="dashboard-header">
-        <div className="dashboard-header__lead">
-          <p className="eyebrow">Financial overview</p>
-          <h1>{profile?.firstName ? `${profile.firstName}, your savings command center` : "Your savings command center"}</h1>
-          <p className="muted-text">
-            Snapshot for {new Date().toLocaleDateString("en-KE", { day: "numeric", month: "long", year: "numeric" })}
-            {" · "}
-            {profile?.email ?? "Authenticated account"}
+      <header className="command-hero">
+        <div>
+          <p className="eyebrow eyebrow--light">Karibu{profile?.firstName ? `, ${profile.firstName}` : ""}</p>
+          <h1>Your savings, together with your chama</h1>
+          <p>
+            {new Date().toLocaleDateString("en-KE", { weekday: "long", day: "numeric", month: "long" })}
+            {summary.activeGroups > 0 ? " · Every contribution moves your group closer to its goal." : " · Start a group to begin saving together."}
           </p>
         </div>
 
-        <div className="dashboard-header__status" aria-label="Account and portfolio status">
-          <div>
-            <span className="status-label">Active groups</span>
-            <strong>{summary.activeGroups}</strong>
+        <div className="command-hero__stats" aria-label="Account summary">
+          <div className="command-hero__stat">
+            <span>Total posted savings</span>
+            <strong>{formatMoney(summary.postedContributionValue)}</strong>
+            <small>{summary.currentMonthValue > 0 ? `${formatMoney(summary.currentMonthValue)} this month` : "Across your group wallets"}</small>
           </div>
-          <div>
-            <span className="status-label">Pending items</span>
-            <strong>{summary.pendingFinancialEvents}</strong>
+          <div className="command-hero__stat">
+            <span>Active groups</span>
+            <strong>{summary.activeGroups}</strong>
+            <small>{summary.leadershipCount > 0 ? `You lead ${summary.leadershipCount}` : "Member"}</small>
+          </div>
+          <div className="command-hero__stat">
+            <span>Pending actions</span>
+            <strong>
+              {attentionCount > 0 ? (
+                <span className={`count-badge${overdueCount > 0 ? "" : " count-badge--amber"}`}>{attentionCount}</span>
+              ) : (
+                <span className="count-badge count-badge--ok">0</span>
+              )}
+            </strong>
+            <small>{overdueCount > 0 ? `${overdueCount} overdue` : attentionCount > 0 ? "Waiting to be posted" : "All clear"}</small>
+          </div>
+          <div className="command-hero__stat">
+            <span>Next contribution</span>
+            <strong>{nextObligation ? formatMoney(nextObligation.expectedAmount, nextObligation.currency) : "None due"}</strong>
+            <small>
+              {nextObligation
+                ? `${describeDue(nextObligation.dueDate)} · ${nextObligation.schedule.group.name}`
+                : "No scheduled contributions"}
+            </small>
           </div>
         </div>
       </header>
 
+      <nav className="quick-actions" aria-label="Quick actions">
+        <Link className="quick-action" to={firstGroupId ? `/groups/${firstGroupId}/contributions` : "/groups"}>
+          <span className="quick-action__icon"><AppIcon name="wallet" size={18} /></span>
+          <strong>Contribute now</strong>
+          <span className="quick-action__hint">Record your savings for a group</span>
+        </Link>
+        <Link className="quick-action quick-action--terracotta" to={firstGroupId ? `/groups/${firstGroupId}` : "/groups"}>
+          <span className="quick-action__icon"><AppIcon name="loan" size={18} /></span>
+          <strong>Request a loan</strong>
+          <span className="quick-action__hint">Apply from your group page</span>
+        </Link>
+        <Link className="quick-action quick-action--gold" to={firstManagedGroupId ? `/groups/${firstManagedGroupId}/members` : "/groups"}>
+          <span className="quick-action__icon"><AppIcon name="members" size={18} /></span>
+          <strong>Invite a member</strong>
+          <span className="quick-action__hint">{firstManagedGroupId ? "Share a link or WhatsApp invite" : "Available to group admins"}</span>
+        </Link>
+        <Link className="quick-action quick-action--teal" to="/statement">
+          <span className="quick-action__icon"><AppIcon name="transactions" size={18} /></span>
+          <strong>View my statement</strong>
+          <span className="quick-action__hint">Monthly summary, print or save</span>
+        </Link>
+      </nav>
+
       <section className="dashboard-overview" aria-label="Primary financial summary">
+        {activityFailed ? (
+          <p className="dashboard-notice dashboard-notice--warning" role="alert">
+            Transaction history could not be loaded, so savings and loan totals below may show zero.{" "}
+            <button type="button" className="text-link" onClick={handleRetry}>
+              Try again
+            </button>
+          </p>
+        ) : null}
+        {!activityFailed && transactions.length >= TRANSACTION_LIMIT ? (
+          <p className="dashboard-notice" role="status">
+            Totals are based on your {TRANSACTION_LIMIT.toLocaleString("en-KE")} most recent transactions.
+            Older activity is not included.
+          </p>
+        ) : null}
         <article className={`overview-main ${isSavingsZero ? "overview-main--zero" : ""}`} aria-label="Total savings value">
           <div className="overview-main__top">
             <span className="overview-main__label">Posted savings value</span>
@@ -723,61 +845,87 @@ export function DashboardPage() {
           </div>
 
           {groupedMemberships.length === 0 ? (
-            <div className="empty-state empty-state--illustrated">
-              <div className="empty-state__icon" aria-hidden="true">✓</div>
-              <strong>No memberships yet</strong>
-              <span>Create or join a savings group to begin tracking contributions, loan activity, and milestones.</span>
-              <Link className="link-button" to="/groups">Open group portfolio</Link>
-            </div>
+            <EmptyState
+              art="circle"
+              title="Start your first chama, or accept an invitation"
+              description="Create a group, invite the people you save with, and track every contribution openly."
+              actionLabel="Create or join a group"
+              actionTo="/groups"
+            />
           ) : (
-            <div className="workspace-list" role="list">
-              {groupedMemberships.slice(0, 6).map(({ membership, savingsValue, pendingItems }, index) => (
-                <article
-                  key={membership.membershipId}
-                  className={`workspace-item ${index === 0 ? "workspace-item--featured" : ""}`}
-                  role="listitem"
-                >
-                  <div className="workspace-item__identity">
-                    <div className="workspace-item__name-row">
-                      <span className="workspace-item__avatar" aria-hidden="true">
-                        {membership.group.name.slice(0, 2).toUpperCase()}
-                      </span>
-                      <strong>{membership.group.name}</strong>
-                      <span className="workspace-item__dot" aria-hidden="true" />
+            <div className="group-card-grid">
+              {groupedMemberships.slice(0, 6).map(({ membership, savingsValue, pendingItems }) => {
+                const goals = (goalsByGroup[membership.group.id] ?? []).filter((goal) => !goal.isArchived);
+                const goal = goals.find((item) => item.status !== "ACHIEVED") ?? goals[0];
+                const due = obligations
+                  .filter((item) => item.schedule.group.id === membership.group.id)
+                  .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime())[0];
+                const progress = goal ? Math.min(Math.max(goal.progressPercent, 0), 100) : 0;
+
+                return (
+                  <article key={membership.membershipId} className="group-card">
+                    <div className="group-card__head">
+                      <GroupAvatar name={membership.group.name} />
+                      <div>
+                        <h3>{membership.group.name}</h3>
+                        <p>
+                          Code {membership.group.code}
+                          {memberCounts[membership.group.id] !== undefined
+                            ? ` · ${memberCounts[membership.group.id]} members`
+                            : ""}
+                        </p>
+                      </div>
                     </div>
-                    <span>
-                      {membership.group.code} · {membership.status === "ACTIVE" ? "Healthy activity" : "Needs attention"}
-                    </span>
-                  </div>
 
-                  <div className="workspace-item__meta">
-                    <span className={`status-pill ${membership.status === "ACTIVE" ? "status-pill--positive" : "status-pill--warning"}`}>
-                      {membership.status}
-                    </span>
-                    <span className="status-pill status-pill--neutral">{membership.role}</span>
-                  </div>
+                    <div className="group-card__badges">
+                      <span className="status-pill status-pill--neutral">{membership.role}</span>
+                      {pendingItems > 0 ? (
+                        <span className="status-pill status-pill--warning">{pendingItems} pending</span>
+                      ) : null}
+                    </div>
 
-                  <div className="workspace-item__financial">
-                    <span>
-                      Savings
-                      <strong>{formatMoney(savingsValue)}</strong>
-                    </span>
-                    <span>
-                      Pending
-                      <strong>{pendingItems}</strong>
-                    </span>
-                  </div>
+                    <div className="group-card__facts">
+                      <div>
+                        <span>This month</span>
+                        <strong>{formatMoney(thisMonthByGroup[membership.group.id] ?? 0)}</strong>
+                      </div>
+                      <div>
+                        <span>All time</span>
+                        <strong>{formatMoney(savingsValue)}</strong>
+                      </div>
+                      <div>
+                        <span>Next due</span>
+                        <strong>{due ? describeDue(due.dueDate) : "Nothing due"}</strong>
+                      </div>
+                      <div>
+                        <span>Amount</span>
+                        <strong>{due ? formatMoney(due.expectedAmount, due.currency) : "—"}</strong>
+                      </div>
+                    </div>
 
-                  <Link
-                    to={`/groups/${membership.group.id}`}
-                    className="workspace-item__open"
-                    aria-label={`Open ${membership.group.name}`}
-                  >
-                    Open workspace
-                    <AppIcon name="chevronRight" size={14} />
-                  </Link>
-                </article>
-              ))}
+                    {goal ? (
+                      <div className="progress">
+                        <span>
+                          {goal.name} · {progress.toFixed(0)}% of {formatMoney(goal.targetAmount, goal.currency)}
+                        </span>
+                        <span className="progress__track">
+                          <span className="progress__fill" style={{ width: `${progress}%` }} />
+                        </span>
+                      </div>
+                    ) : (
+                      <p className="muted-text">No savings goal yet.</p>
+                    )}
+
+                    <Link
+                      to={`/groups/${membership.group.id}`}
+                      className="button"
+                      aria-label={`Open ${membership.group.name}`}
+                    >
+                      Open group
+                    </Link>
+                  </article>
+                );
+              })}
             </div>
           )}
         </section>
@@ -976,79 +1124,78 @@ export function DashboardPage() {
         </section>
       ) : null}
 
+      {!hasAnyGoal && activeMembershipList.length > 0 ? (
+        <section className="panel" aria-label="Savings goals">
+          <EmptyState
+            art="goal"
+            compact
+            title="Create your first group goal"
+            description="A shared target, like school fees, a table banking pot or a plot deposit, keeps everyone motivated."
+            actionLabel="Set a goal"
+            actionTo={`/groups/${(firstManagedGroupId ?? activeMembershipList[0].group.id)}/goals`}
+          />
+        </section>
+      ) : null}
+
       <section className="panel dashboard-activity-panel" aria-label="Recent financial activity">
         <div className="section-header">
-          <h2>Recent financial activity</h2>
-          <Link to="/transactions" className="text-link">View full transaction history</Link>
+          <h2>What is happening</h2>
+          <Link to="/transactions" className="text-link">See all activity</Link>
         </div>
 
         {recentActivity.length === 0 ? (
-          <div className="empty-state empty-state--compact">
-            <strong>No financial events yet</strong>
-            <span>Contributions, approvals, disbursements, and repayments will appear once activity is recorded.</span>
-          </div>
+          <EmptyState
+            art="ledger"
+            compact
+            title="No activity yet"
+            description="Contributions, approvals and loan updates will show up here as they happen."
+          />
         ) : (
-          <div className="activity-table-wrap" role="region" aria-label="Recent financial events">
-            <table className="activity-table">
-              <thead>
-                <tr>
-                  <th scope="col">Event</th>
-                  <th scope="col">Group</th>
-                  <th scope="col">Reference</th>
-                  <th scope="col" className="activity-table__amount-col">Amount</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Date</th>
-                </tr>
-              </thead>
-              <tbody>
-                {recentActivity.map((transaction) => {
-                  const reference =
-                    transaction.externalReference ??
-                    transaction.loanRepayment?.reference ??
-                    transaction.contribution?.id ??
-                    transaction.id.slice(0, 8).toUpperCase();
+          <ul className="feed">
+            {recentActivity.map((transaction) => {
+              const signedAmount = deriveSignedAmount(transaction);
+              const isPositive = signedAmount >= 0;
+              const groupName = transaction.wallet.group?.name ?? "the group";
+              const person = transaction.contribution?.membership.user ?? transaction.loan?.borrowerMembership.user;
+              const personName = person
+                ? person.id === profile?.id
+                  ? "You"
+                  : person.firstName
+                : "Someone";
+              const label =
+                transaction.type === "CONTRIBUTION"
+                  ? `${personName} contributed to ${groupName}`
+                  : transaction.type === "LOAN_REPAYMENT"
+                    ? `${personName} repaid a loan in ${groupName}`
+                    : transaction.type === "LOAN_DISBURSEMENT"
+                      ? `Loan paid out in ${groupName}`
+                      : `${summarizeEvent(transaction)} in ${groupName}`;
 
-                  const signedAmount = deriveSignedAmount(transaction);
-                  const isPositive = signedAmount >= 0;
-                  const groupName = transaction.wallet.group?.name ?? "Group wallet";
-
-                  return (
-                    <tr key={transaction.id}>
-                      <td>{summarizeEvent(transaction)}</td>
-                      <td>{groupName}</td>
-                      <td className="activity-table__ref">{reference}</td>
-                      <td className={`activity-table__amount ${isPositive ? "positive" : "negative"}`}>
-                        {isPositive ? "+" : "-"}
-                        {formatMoney(Math.abs(signedAmount), transaction.currency)}
-                      </td>
-                      <td>
-                        <span
-                          className={`status-pill ${
-                            transaction.status === "POSTED"
-                              ? "status-pill--positive"
-                              : transaction.status === "PENDING"
-                                ? "status-pill--warning"
-                                : "status-pill--negative"
-                          }`}
-                        >
-                          {transaction.status}
-                        </span>
-                      </td>
-                      <td>
-                        {new Date(transaction.occurredAt).toLocaleString("en-KE", {
-                          day: "numeric",
-                          month: "short",
-                          year: "numeric",
-                          hour: "numeric",
-                          minute: "2-digit",
-                        })}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+              return (
+                <li key={transaction.id} className="feed__item">
+                  <Avatar name={person ? `${person.firstName} ${person.lastName}` : groupName} size="sm" />
+                  <div className="feed__body">
+                    <strong>{label}</strong>
+                    <span>
+                      {new Date(transaction.occurredAt).toLocaleDateString("en-KE", {
+                        day: "numeric",
+                        month: "short",
+                        year: "numeric",
+                      })}
+                      {" · "}
+                      <span className={`status-pill ${statusPillClass(transaction.status)}`}>
+                        {transactionStatusLabels[transaction.status] ?? transaction.status}
+                      </span>
+                    </span>
+                  </div>
+                  <span className={`feed__amount ${isPositive ? "positive" : "negative"}`}>
+                    {isPositive ? "+" : "-"}
+                    {formatMoney(Math.abs(signedAmount), transaction.currency)}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
         )}
       </section>
     </section>

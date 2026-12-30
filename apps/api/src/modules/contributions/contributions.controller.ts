@@ -81,7 +81,13 @@ export class ContributionsController {
   @Get('transactions')
   getUserTransactions(
     @CurrentUser() user: { sub: string; email: string },
-    @Query() query: { type?: string; status?: string; groupId?: string },
+    @Query()
+    query: {
+      type?: string;
+      status?: string;
+      groupId?: string;
+      limit?: string;
+    },
   ) {
     return this.contributionsService.getUserTransactions(user.sub, query);
   }

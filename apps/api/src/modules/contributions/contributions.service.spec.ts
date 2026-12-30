@@ -119,6 +119,42 @@ describe('ContributionsService', () => {
     expect(result[0].wallet.group?.name).toBe('Alpha Group');
   });
 
+  it('blocks a member who left a group from reading its ledger via the groupId filter', async () => {
+    const service = new ContributionsService(prisma as any);
+    prisma.groupMembership.findMany.mockResolvedValue([{ groupId: 'group-2' }]);
+    prisma.groupMembership.findUnique.mockResolvedValue({
+      id: 'membership-1',
+      status: MembershipStatus.LEFT,
+    });
+
+    await expect(
+      service.getUserTransactions('user-1', { groupId: 'group-1' }),
+    ).rejects.toThrow(ForbiddenException);
+
+    expect(prisma.transaction.findMany).not.toHaveBeenCalled();
+  });
+
+  it('bounds the transaction query and clamps oversized limits', async () => {
+    const service = new ContributionsService(prisma as any);
+    prisma.groupMembership.findMany.mockResolvedValue([{ groupId: 'group-1' }]);
+    prisma.transaction.findMany.mockResolvedValue([]);
+
+    await service.getUserTransactions('user-1', {});
+    expect(prisma.transaction.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({ take: 500 }),
+    );
+
+    await service.getUserTransactions('user-1', { limit: '50' });
+    expect(prisma.transaction.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({ take: 50 }),
+    );
+
+    await service.getUserTransactions('user-1', { limit: '999999' });
+    expect(prisma.transaction.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({ take: 1000 }),
+    );
+  });
+
   it('rejects invalid transaction filters that are not supported', async () => {
     const service = new ContributionsService(prisma as any);
 

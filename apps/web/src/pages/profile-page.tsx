@@ -1,13 +1,29 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { useAuth } from "../context/auth-context";
-import { usersApi } from "../lib/api";
-import type { UserProfile } from "../types/api";
+import { usersApi, groupsApi } from "../lib/api";
+import { Avatar } from "../components/avatar";
+import type { GroupSummary, UserProfile } from "../types/api";
+import "../styles/brand.css";
+
+function describeTenure(from: string) {
+  const start = new Date(from);
+  const months = Math.max(
+    0,
+    (new Date().getFullYear() - start.getFullYear()) * 12 + (new Date().getMonth() - start.getMonth()),
+  );
+
+  if (months < 1) return "Less than a month";
+  if (months < 12) return `${months} month${months === 1 ? "" : "s"}`;
+  const years = Math.floor(months / 12);
+  return `${years} year${years === 1 ? "" : "s"}`;
+}
 
 export function ProfilePage() {
   const { token, logout } = useAuth();
   const navigate = useNavigate();
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [memberships, setMemberships] = useState<GroupSummary[]>([]);
   const [form, setForm] = useState({ firstName: "", lastName: "", phone: "" });
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -27,6 +43,10 @@ export function ProfilePage() {
     }
 
     setIsLoading(true);
+    void groupsApi
+      .getMyGroups(token)
+      .then((items) => setMemberships(items.filter((item) => item.status === "ACTIVE")))
+      .catch(() => setMemberships([]));
     void usersApi
       .getMe(token)
       .then((result) => {
@@ -109,9 +129,7 @@ export function ProfilePage() {
         <div className="panel profile-summary">
           <h2>Account overview</h2>
           <div className="profile-summary__card">
-            <div className="profile-avatar" aria-hidden="true">
-              {profile ? `${profile.firstName[0]}${profile.lastName[0]}` : "A"}
-            </div>
+            <Avatar name={profile ? `${profile.firstName} ${profile.lastName}` : "Akiba member"} size="lg" />
             <div>
               <strong>{profile ? `${profile.firstName} ${profile.lastName}` : "Akiba member"}</strong>
               <span>{profile?.email ?? "Profile in progress"}</span>
@@ -119,12 +137,24 @@ export function ProfilePage() {
           </div>
           <div className="profile-meta-list">
             <div>
-              <span className="profile-meta-label">Role</span>
-              <strong>Member</strong>
+              <span className="profile-meta-label">Member for</span>
+              <strong>{profile ? describeTenure(profile.createdAt) : "—"}</strong>
+            </div>
+            <div>
+              <span className="profile-meta-label">Groups</span>
+              <strong>{memberships.length}</strong>
+            </div>
+            <div>
+              <span className="profile-meta-label">Groups you lead</span>
+              <strong>{memberships.filter((item) => item.role !== "MEMBER").length}</strong>
             </div>
             <div>
               <span className="profile-meta-label">Phone</span>
               <strong>{profile?.phone ?? "Not provided"}</strong>
+            </div>
+            <div>
+              <span className="profile-meta-label">Session</span>
+              <strong>Signed in with a protected token. Sign out on shared devices.</strong>
             </div>
           </div>
         </div>

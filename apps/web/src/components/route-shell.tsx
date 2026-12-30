@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { useAuth } from "../context/auth-context";
-import { notificationsApi } from "../lib/api";
+import { notificationsApi, usersApi } from "../lib/api";
 import { AkibaLogo } from "./akiba-logo";
 import { AppIcon } from "./app-icon";
 
@@ -9,6 +9,7 @@ const navItems = [
   { to: "/dashboard", label: "Dashboard", icon: "dashboard" as const },
   { to: "/groups", label: "Groups", icon: "groups" as const },
   { to: "/transactions", label: "Transactions", icon: "transactions" as const },
+  { to: "/statement", label: "Statement", icon: "review" as const },
   { to: "/notifications", label: "Notifications", icon: "bell" as const },
   { to: "/profile", label: "Profile", icon: "profile" as const },
 ];
@@ -55,6 +56,11 @@ const topbarMetaByRoute: Array<{ match: RegExp; title: string; subtitle: string 
     subtitle: "Track due contribution reminders and operational updates from your groups.",
   },
   {
+    match: /^\/statement/,
+    title: "Member statement",
+    subtitle: "Review your contributions, loans, and repayments in one place.",
+  },
+  {
     match: /^\/profile/,
     title: "Account profile",
     subtitle: "Keep account details accurate for secure collaboration.",
@@ -67,6 +73,7 @@ export function RouteShell() {
   const navigate = useNavigate();
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [accountName, setAccountName] = useState<string | null>(null);
 
   const topbarMeta = useMemo(() => {
     return (
@@ -77,7 +84,29 @@ export function RouteShell() {
     );
   }, [location.pathname]);
 
-  const accountInitial = token ? "A" : "?";
+  const accountInitial = accountName ? accountName.charAt(0).toUpperCase() : "A";
+
+  useEffect(() => {
+    if (!token) {
+      setAccountName(null);
+      return;
+    }
+
+    let isMounted = true;
+
+    usersApi
+      .getMe(token)
+      .then((profile) => {
+        if (isMounted) {
+          setAccountName(`${profile.firstName} ${profile.lastName}`.trim());
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      isMounted = false;
+    };
+  }, [token]);
 
   useEffect(() => {
     if (!token) {
@@ -172,7 +201,7 @@ export function RouteShell() {
             </div>
             <div className="sidebar-account__meta">
               <span className="sidebar-account__label">Account</span>
-              <strong>Authenticated user</strong>
+              <strong>{accountName ?? "Your account"}</strong>
             </div>
           </div>
 

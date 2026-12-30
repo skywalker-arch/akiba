@@ -1,34 +1,30 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
+import { EmptyState } from "../components/empty-state";
 import { useAuth } from "../context/auth-context";
 import { financeApi, groupsApi } from "../lib/api";
 import type { GroupSummary, Transaction } from "../types/api";
+import { formatMoney } from "../lib/format";
+import {
+  displayTransactionStatus,
+  formatDateTime,
+  signedTransactionAmount,
+  statusPillClass,
+  transactionStatusLabels,
+  transactionTypeLabels,
+} from "../lib/transactions";
+import "../styles/brand.css";
 
-const transactionTypeLabels: Record<string, string> = {
-  DEPOSIT: "Deposit",
-  WITHDRAWAL: "Withdrawal",
-  TRANSFER_IN: "Transfer in",
-  TRANSFER_OUT: "Transfer out",
-  CONTRIBUTION: "Contribution",
-  LOAN_DISBURSEMENT: "Loan disbursement",
-  LOAN_REPAYMENT: "Loan repayment",
-  ADJUSTMENT: "Adjustment",
-  FEE: "Fee",
-  INTEREST: "Interest",
+const TRANSACTION_LIMIT = 1000;
+
+const FILTER_TYPES = ["CONTRIBUTION", "LOAN_DISBURSEMENT", "LOAN_REPAYMENT", "FEE"] as const;
+
+const filterTypeLabels: Record<string, string> = {
+  CONTRIBUTION: "Contributions",
+  LOAN_DISBURSEMENT: "Loans paid out",
+  LOAN_REPAYMENT: "Repayments",
+  FEE: "Fees",
 };
-
-const transactionStatusLabels: Record<string, string> = {
-  PENDING: "Pending",
-  POSTED: "Posted",
-  FAILED: "Failed",
-  REVERSED: "Reversed",
-};
-
-const formatMoney = (amount: number, currency = "KES") =>
-  `${currency} ${amount.toLocaleString("en-KE", {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  })}`;
 
 export function TransactionsPage() {
   const { token, logout } = useAuth();
@@ -36,6 +32,9 @@ export function TransactionsPage() {
   const [groups, setGroups] = useState<GroupSummary[]>([]);
   const [selectedGroupId, setSelectedGroupId] = useState("all");
   const [selectedType, setSelectedType] = useState("all");
+  const [selectedStatus, setSelectedStatus] = useState("all");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -50,7 +49,7 @@ export function TransactionsPage() {
       try {
         const [groupList, transactionList] = await Promise.all([
           groupsApi.getMyGroups(activeToken),
-          financeApi.getUserTransactions(activeToken),
+          financeApi.getUserTransactions(activeToken, { limit: TRANSACTION_LIMIT }),
         ]);
 
         setGroups(groupList);
@@ -71,13 +70,54 @@ export function TransactionsPage() {
   }, [logout, token]);
 
   const filteredTransactions = useMemo(() => {
+    const from = fromDate ? new Date(`${fromDate}T00:00:00`).getTime() : null;
+    const to = toDate ? new Date(`${toDate}T23:59:59.999`).getTime() : null;
+
     return transactions.filter((transaction) => {
-      const matchesGroup =
-        selectedGroupId === "all" || transaction.wallet.groupId === selectedGroupId;
-      const matchesType = selectedType === "all" || transaction.type === selectedType;
-      return matchesGroup && matchesType;
+      const occurred = new Date(transaction.occurredAt).getTime();
+      const status = displayTransactionStatus(transaction);
+
+      return (
+        (selectedGroupId === "all" || transaction.wallet.groupId === selectedGroupId) &&
+        (selectedType === "all" || transaction.type === selectedType) &&
+        (selectedStatus === "all" || status === selectedStatus) &&
+        (from === null || occurred >= from) &&
+        (to === null || occurred <= to)
+      );
     });
-  }, [selectedGroupId, selectedType, transactions]);
+  }, [fromDate, selectedGroupId, selectedStatus, selectedType, toDate, transactions]);
+
+  const totals = useMemo(() => {
+    return filteredTransactions
+      .filter((transaction) => transaction.status === "POSTED")
+      .reduce(
+        (acc, transaction) => {
+          const value = signedTransactionAmount(transaction.type, transaction.amount);
+          if (value >= 0) {
+            acc.inflow += value;
+          } else {
+            acc.outflow += Math.abs(value);
+          }
+          return acc;
+        },
+        { inflow: 0, outflow: 0 },
+      );
+  }, [filteredTransactions]);
+
+  const hasFilters =
+    selectedGroupId !== "all" ||
+    selectedType !== "all" ||
+    selectedStatus !== "all" ||
+    Boolean(fromDate) ||
+    Boolean(toDate);
+
+  function clearFilters() {
+    setSelectedGroupId("all");
+    setSelectedType("all");
+    setSelectedStatus("all");
+    setFromDate("");
+    setToDate("");
+  }
 
   if (isLoading) {
     return <section className="panel panel-loading">Loading transaction history...</section>;
@@ -85,22 +125,16 @@ export function TransactionsPage() {
 
   return (
     <section className="stack">
-      <div className="panel hero-panel hero-panel--compact">
-        <div className="hero-content">
-          <p className="eyebrow eyebrow--light">Transaction history</p>
-          <h1>Wallet activity</h1>
-          <p className="muted-text muted-text--light">Review real account flow across your group wallets and contribution records.</p>
-        </div>
+      <div className="page-hero">
+        <h1>Transactions</h1>
+        <p>Every shilling in and out of your group wallets, in plain view.</p>
       </div>
 
       <div className="panel">
-        <div className="transaction-toolbar">
+        <div className="filter-bar">
           <label>
             Group
-            <select
-              value={selectedGroupId}
-              onChange={(event) => setSelectedGroupId(event.target.value)}
-            >
+            <select value={selectedGroupId} onChange={(event) => setSelectedGroupId(event.target.value)}>
               <option value="all">All groups</option>
               {groups.map((group) => (
                 <option key={group.group.id} value={group.group.id}>
@@ -112,59 +146,108 @@ export function TransactionsPage() {
 
           <label>
             Type
-            <select
-              value={selectedType}
-              onChange={(event) => setSelectedType(event.target.value)}
-            >
+            <select value={selectedType} onChange={(event) => setSelectedType(event.target.value)}>
               <option value="all">All types</option>
-              {Object.entries(transactionTypeLabels).map(([value, label]) => (
+              {FILTER_TYPES.map((value) => (
                 <option key={value} value={value}>
-                  {label}
+                  {filterTypeLabels[value]}
                 </option>
               ))}
             </select>
           </label>
+
+          <label>
+            Status
+            <select value={selectedStatus} onChange={(event) => setSelectedStatus(event.target.value)}>
+              <option value="all">Any status</option>
+              <option value="POSTED">Posted</option>
+              <option value="PENDING">Pending</option>
+              <option value="REJECTED">Rejected</option>
+              <option value="FAILED">Failed</option>
+              <option value="REVERSED">Reversed</option>
+            </select>
+          </label>
+
+          <label>
+            From
+            <input type="date" value={fromDate} max={toDate || undefined} onChange={(event) => setFromDate(event.target.value)} />
+          </label>
+
+          <label>
+            To
+            <input type="date" value={toDate} min={fromDate || undefined} onChange={(event) => setToDate(event.target.value)} />
+          </label>
         </div>
+
+        {hasFilters ? (
+          <p>
+            <button type="button" className="button button-secondary" onClick={clearFilters}>
+              Clear filters
+            </button>
+          </p>
+        ) : null}
+
+        <div className="stat-chip-row" aria-label="Totals for the filtered posted transactions">
+          <div className="stat-chip">
+            <span>Money in (posted)</span>
+            <strong>{formatMoney(totals.inflow)}</strong>
+          </div>
+          <div className="stat-chip">
+            <span>Money out (posted)</span>
+            <strong>{formatMoney(totals.outflow)}</strong>
+          </div>
+          <div className="stat-chip">
+            <span>Showing</span>
+            <strong>{filteredTransactions.length}</strong>
+          </div>
+        </div>
+
+        {transactions.length >= TRANSACTION_LIMIT ? (
+          <p className="muted-text">Showing your {TRANSACTION_LIMIT.toLocaleString("en-KE")} most recent transactions.</p>
+        ) : null}
 
         {error ? <p className="error-text">{error}</p> : null}
 
-        {!error && filteredTransactions.length === 0 ? (
-          <div className="empty-state empty-state--compact">
-            <strong>No matching activity</strong>
-            <span>Try a different group or transaction type to view more of your account history.</span>
-          </div>
+        {!error && transactions.length === 0 ? (
+          <EmptyState
+            art="ledger"
+            title="No transactions yet"
+            description="Once you or your group record a contribution, it will appear here."
+            actionLabel="Go to my groups"
+            actionTo="/groups"
+          />
+        ) : null}
+
+        {!error && transactions.length > 0 && filteredTransactions.length === 0 ? (
+          <EmptyState
+            art="ledger"
+            compact
+            title="Nothing matches these filters"
+            description="Try a wider date range or clear the filters."
+            actionLabel="Clear filters"
+            onAction={clearFilters}
+          />
         ) : null}
 
         {filteredTransactions.length > 0 ? (
           <ul className="transaction-list">
             {filteredTransactions.map((transaction) => {
-              const signedAmount =
-                transaction.type === "WITHDRAWAL" ||
-                transaction.type === "TRANSFER_OUT" ||
-                transaction.type === "FEE"
-                  ? -Math.abs(Number(transaction.amount || 0))
-                  : Number(transaction.amount || 0);
+              const signedAmount = signedTransactionAmount(transaction.type, transaction.amount);
               const isPositive = signedAmount >= 0;
               const groupName = transaction.wallet.group?.name ?? "Group wallet";
+              const status = displayTransactionStatus(transaction);
 
               return (
                 <li key={transaction.id} className="transaction-item">
                   <div className="transaction-meta">
                     <span className="transaction-type">
+                      {isPositive ? "↓ " : "↑ "}
                       {transactionTypeLabels[transaction.type] ?? transaction.type}
                     </span>
                     <span className="muted-text">
-                      {groupName} • {new Date(transaction.occurredAt).toLocaleString("en-KE", {
-                        day: "numeric",
-                        month: "short",
-                        year: "numeric",
-                        hour: "numeric",
-                        minute: "2-digit",
-                      })}
+                      {groupName} • {formatDateTime(transaction.occurredAt)}
                     </span>
-                    <span className="muted-text">
-                      {transaction.description ?? "No description provided"}
-                    </span>
+                    <span className="muted-text">{transaction.description ?? "No description provided"}</span>
                   </div>
 
                   <div className="transaction-summary">
@@ -172,8 +255,8 @@ export function TransactionsPage() {
                       {isPositive ? "+" : "-"}
                       {formatMoney(Math.abs(signedAmount), transaction.currency)}
                     </span>
-                    <span className="status-pill status-pill--neutral">
-                      {transactionStatusLabels[transaction.status] ?? transaction.status}
+                    <span className={`status-pill ${statusPillClass(status)}`}>
+                      {transactionStatusLabels[status] ?? status}
                     </span>
                   </div>
                 </li>
@@ -184,7 +267,7 @@ export function TransactionsPage() {
       </div>
 
       <div className="panel">
-        <Link className="text-link" to="/groups">Return to groups</Link>
+        <Link className="text-link" to="/statement">Open monthly statement</Link>
       </div>
     </section>
   );

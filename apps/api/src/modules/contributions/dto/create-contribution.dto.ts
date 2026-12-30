@@ -1,17 +1,15 @@
-import { Type } from 'class-transformer';
 import {
   IsNotEmpty,
   IsOptional,
-  IsPositive,
   IsString,
   Length,
   MaxLength,
   MinLength,
 } from 'class-validator';
+import { MoneyAmount } from '../../../common/decorators/money-amount.decorator';
 
 export class CreateContributionDto {
-  @Type(() => Number)
-  @IsPositive()
+  @MoneyAmount()
   amount!: number;
 
   @IsOptional()

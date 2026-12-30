@@ -3,6 +3,8 @@ import { Link, useParams } from "react-router";
 import { useAuth } from "../context/auth-context";
 import { useToast } from "../context/toast-context";
 import { ContributionModal } from "../components/contribution-modal";
+import { ActionDialog } from "../components/action-dialog";
+import { formatMoney } from "../lib/format";
 import { contributionsApi, groupsApi, loansApi, usersApi } from "../lib/api";
 import type { Contribution, GroupDetails, Loan } from "../types/api";
 import "../styles/group-detail.css";
@@ -34,6 +36,10 @@ export function GroupDetailPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isLoansLoading, setIsLoansLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [loanDialog, setLoanDialog] = useState<{
+    kind: "reject" | "disburse" | "repay";
+    loanId: string;
+  } | null>(null);
   const [isLoanFormVisible, setIsLoanFormVisible] = useState(false);
   const [isSubmittingLoan, setIsSubmittingLoan] = useState(false);
   const [isProcessingLoanId, setIsProcessingLoanId] = useState<string | null>(null);
@@ -44,12 +50,6 @@ export function GroupDetailPage() {
     termMonths: "",
     purpose: "",
   });
-
-  const formatCurrency = (amount: number, currency = "KES") =>
-    `${currency} ${amount.toLocaleString("en-KE", {
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 2,
-    })}`;
 
   const loanSummary = useMemo(() => {
     const counts = {
@@ -225,20 +225,19 @@ export function GroupDetailPage() {
   const isManager =
     currentMembership?.role === "OWNER" || currentMembership?.role === "ADMIN";
 
-  async function onReviewLoan(loanId: string, decision: "APPROVED" | "REJECTED") {
+  async function onReviewLoan(
+    loanId: string,
+    decision: "APPROVED" | "REJECTED",
+    reason?: string,
+  ) {
     if (!groupId || !token) {
       return;
     }
 
-    const reason =
-      decision === "REJECTED"
-        ? window.prompt("Reason for rejecting this loan request (required):") ?? ""
-        : undefined;
     const trimmedReason = reason?.trim();
 
     if (decision === "REJECTED" && !trimmedReason) {
-      setLoanError("A rejection reason is required.");
-      return;
+      throw new Error("A rejection reason is required.");
     }
 
     setLoanError(null);
@@ -256,20 +255,18 @@ export function GroupDetailPage() {
       const message =
         submitError instanceof Error ? submitError.message : "Failed to review loan";
       setLoanError(message);
+      throw new Error(message);
     } finally {
       setIsProcessingLoanId(null);
     }
   }
 
-  async function onDisburseLoan(loanId: string) {
+  async function onDisburseLoan(loanId: string, referenceInput: string) {
     if (!groupId || !token) {
       return;
     }
 
-    const reference = window.prompt("Disbursement reference (required)");
-    if (!reference || !reference.trim()) {
-      return;
-    }
+    const reference = referenceInput;
 
     setLoanError(null);
     setLoanSuccess(null);
@@ -285,25 +282,22 @@ export function GroupDetailPage() {
       const message =
         submitError instanceof Error ? submitError.message : "Failed to disburse loan";
       setLoanError(message);
+      throw new Error(message);
     } finally {
       setIsProcessingLoanId(null);
     }
   }
 
-  async function onRecordRepayment(loanId: string) {
+  async function onRecordRepayment(
+    loanId: string,
+    values: { amount: string; reference: string },
+  ) {
     if (!groupId || !token) {
       return;
     }
 
-    const amountRaw = window.prompt("Repayment amount");
-    const reference = window.prompt("Repayment reference (required)");
-
-    const amount = Number(amountRaw);
-
-    if (!Number.isFinite(amount) || amount <= 0 || !reference || !reference.trim()) {
-      setLoanError("Repayment requires a valid amount and reference.");
-      return;
-    }
+    const amount = Number(values.amount);
+    const reference = values.reference;
 
     setLoanError(null);
     setLoanSuccess(null);
@@ -320,6 +314,7 @@ export function GroupDetailPage() {
       const message =
         submitError instanceof Error ? submitError.message : "Failed to record repayment";
       setLoanError(message);
+      throw new Error(message);
     } finally {
       setIsProcessingLoanId(null);
     }
@@ -354,7 +349,7 @@ export function GroupDetailPage() {
         <div className="stat-card">
           <p className="stat-label">Group Balance</p>
           <p className="stat-value">
-            {balance ? formatCurrency(balance.amount, balance.currency) : "KES 0"}
+            {balance ? formatMoney(balance.amount, balance.currency) : "KES 0"}
           </p>
         </div>
 
@@ -399,7 +394,7 @@ export function GroupDetailPage() {
 
           <div className="loan-summary-card">
             <p className="stat-label">Requested amount</p>
-            <p className="stat-value">{formatCurrency(loanSummary.requestedAmount)}</p>
+            <p className="stat-value">{formatMoney(loanSummary.requestedAmount)}</p>
           </div>
 
           {Object.entries(loanSummary.statusCounts).map(([status, count]) => (
@@ -534,7 +529,7 @@ export function GroupDetailPage() {
                   <div className="loan-metrics">
                     <div>
                       <span className="metric-label">Principal</span>
-                      <strong>{formatCurrency(Number(loan.principalAmount || 0))}</strong>
+                      <strong>{formatMoney(Number(loan.principalAmount || 0))}</strong>
                     </div>
                     <div>
                       <span className="metric-label">Rate</span>
@@ -547,7 +542,7 @@ export function GroupDetailPage() {
                     <div>
                       <span className="metric-label">Outstanding</span>
                       <strong>
-                        {formatCurrency(
+                        {formatMoney(
                           Number(loan.financialSummary?.outstandingAmount ?? loan.principalAmount),
                         )}
                       </strong>
@@ -562,7 +557,7 @@ export function GroupDetailPage() {
                         <button
                           type="button"
                           className="button button-secondary"
-                          onClick={() => void onReviewLoan(loan.id, "REJECTED")}
+                          onClick={() => setLoanDialog({ kind: "reject", loanId: loan.id })}
                           disabled={isProcessingLoanId === loan.id}
                         >
                           {isProcessingLoanId === loan.id ? "Processing..." : "Reject"}
@@ -570,7 +565,7 @@ export function GroupDetailPage() {
                         <button
                           type="button"
                           className="button"
-                          onClick={() => void onReviewLoan(loan.id, "APPROVED")}
+                          onClick={() => void onReviewLoan(loan.id, "APPROVED").catch(() => undefined)}
                           disabled={isProcessingLoanId === loan.id}
                         >
                           {isProcessingLoanId === loan.id ? "Processing..." : "Approve"}
@@ -582,7 +577,7 @@ export function GroupDetailPage() {
                       <button
                         type="button"
                         className="button"
-                        onClick={() => void onDisburseLoan(loan.id)}
+                        onClick={() => setLoanDialog({ kind: "disburse", loanId: loan.id })}
                         disabled={isProcessingLoanId === loan.id}
                       >
                         {isProcessingLoanId === loan.id ? "Processing..." : "Mark disbursed"}
@@ -593,7 +588,7 @@ export function GroupDetailPage() {
                       <button
                         type="button"
                         className="button button-secondary"
-                        onClick={() => void onRecordRepayment(loan.id)}
+                        onClick={() => setLoanDialog({ kind: "repay", loanId: loan.id })}
                         disabled={isProcessingLoanId === loan.id}
                       >
                         {isProcessingLoanId === loan.id ? "Processing..." : "Record repayment"}
@@ -674,7 +669,7 @@ export function GroupDetailPage() {
 
                   <div className="contribution-amount">
                     <p className="amount">
-                      + {formatCurrency(contribution.amount, contribution.currency)}
+                      + {formatMoney(contribution.amount, contribution.currency)}
                     </p>
                   </div>
                 </li>
@@ -728,6 +723,77 @@ export function GroupDetailPage() {
             setBalance(nextBalance);
           }
           void loadGroupData();
+        }}
+      />
+
+      <ActionDialog
+        open={loanDialog?.kind === "reject"}
+        title="Reject loan request"
+        description="The borrower will see this reason. This cannot be undone."
+        confirmLabel="Reject loan"
+        tone="danger"
+        fields={[
+          {
+            name: "reason",
+            label: "Reason",
+            kind: "textarea",
+            required: true,
+            minLength: 3,
+            maxLength: 500,
+          },
+        ]}
+        onClose={() => setLoanDialog(null)}
+        onSubmit={async (values) => {
+          if (!loanDialog) return;
+          await onReviewLoan(loanDialog.loanId, "REJECTED", values.reason);
+          setLoanDialog(null);
+        }}
+      />
+
+      <ActionDialog
+        open={loanDialog?.kind === "disburse"}
+        title="Disburse loan"
+        description="Record the payment reference once funds have been sent to the borrower."
+        confirmLabel="Confirm disbursement"
+        fields={[
+          {
+            name: "reference",
+            label: "Reference",
+            required: true,
+            minLength: 3,
+            maxLength: 100,
+          },
+        ]}
+        onClose={() => setLoanDialog(null)}
+        onSubmit={async (values) => {
+          if (!loanDialog) return;
+          await onDisburseLoan(loanDialog.loanId, values.reference.trim());
+          setLoanDialog(null);
+        }}
+      />
+
+      <ActionDialog
+        open={loanDialog?.kind === "repay"}
+        title="Record repayment"
+        confirmLabel="Record repayment"
+        fields={[
+          { name: "amount", label: "Amount", kind: "money", required: true },
+          {
+            name: "reference",
+            label: "Reference",
+            required: true,
+            minLength: 3,
+            maxLength: 100,
+          },
+        ]}
+        onClose={() => setLoanDialog(null)}
+        onSubmit={async (values) => {
+          if (!loanDialog) return;
+          await onRecordRepayment(loanDialog.loanId, {
+            amount: values.amount.trim(),
+            reference: values.reference.trim(),
+          });
+          setLoanDialog(null);
         }}
       />
     </div>

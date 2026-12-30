@@ -1,13 +1,27 @@
 import { FormEvent, useState } from "react";
-import { Link, Navigate, useNavigate } from "react-router";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
 import { AkibaLogo } from "../components/akiba-logo";
 import { useAuth } from "../context/auth-context";
 import { authApi } from "../lib/api";
+import { safeNextPath } from "../lib/navigation";
+
+type FormState = {
+  email: string;
+  password: string;
+  confirmPassword: string;
+  firstName: string;
+  lastName: string;
+  phone: string;
+};
 
 export function RegisterPage() {
   const { isAuthenticated, login } = useAuth();
   const navigate = useNavigate();
-  const [form, setForm] = useState({
+  const [searchParams] = useSearchParams();
+  const rawNext = searchParams.get("next");
+  const nextPath = safeNextPath(rawNext);
+  const nextQuery = rawNext ? `?next=${encodeURIComponent(nextPath)}` : "";
+  const [form, setForm] = useState<FormState>({
     email: "",
     password: "",
     confirmPassword: "",
@@ -15,12 +29,13 @@ export function RegisterPage() {
     lastName: "",
     phone: "",
   });
+  const [showPassword, setShowPassword] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   if (isAuthenticated) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to={nextPath} replace />;
   }
 
   function validate() {
@@ -62,6 +77,18 @@ export function RegisterPage() {
     return { isValid: Object.keys(nextErrors).length === 0, email, firstName, lastName, phone };
   }
 
+  function updateField(name: keyof FormState, value: string) {
+    setForm((current) => ({ ...current, [name]: value }));
+
+    if (fieldErrors[name]) {
+      setFieldErrors((current) => {
+        const next = { ...current };
+        delete next[name];
+        return next;
+      });
+    }
+  }
+
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
@@ -82,7 +109,7 @@ export function RegisterPage() {
         phone: validation.phone || undefined,
       });
       login(result.accessToken);
-      navigate("/dashboard", { replace: true });
+      navigate(nextPath, { replace: true });
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : "Registration failed");
     } finally {
@@ -90,135 +117,155 @@ export function RegisterPage() {
     }
   }
 
+  function fieldError(name: string) {
+    return fieldErrors[name] ? (
+      <p id={`register-${name}-error`} className="field-error" role="alert">
+        {fieldErrors[name]}
+      </p>
+    ) : null;
+  }
+
+  function describedBy(name: string) {
+    return fieldErrors[name] ? `register-${name}-error` : undefined;
+  }
+
   return (
-    <section className="auth-layout">
-      <div className="auth-panel auth-panel--highlight">
-        <AkibaLogo invert variant="auth" />
-        <div className="auth-copy">
-          <p className="eyebrow eyebrow--light">Join the movement</p>
-          <h1>Build a stronger financial circle.</h1>
-          <p>
-            Create your profile and start managing group contributions with clarity, trust, and momentum.
+    <section className="auth-page">
+      <div className="auth-card auth-card--wide" aria-label="Create account card">
+        <div className="auth-card-brand">
+          <AkibaLogo variant="auth" />
+        </div>
+
+        <div className="auth-card-header">
+          <p className="eyebrow">Create account</p>
+          <h1>Set up your profile</h1>
+          <p className="auth-subtitle">
+            Join or start a savings group and keep every contribution and loan on record.
           </p>
         </div>
-        <div className="auth-stat-grid">
-          <div>
-            <strong>Group-ready</strong>
-            <span>member accounts</span>
-          </div>
-          <div>
-            <strong>Secure</strong>
-            <span>verification flows</span>
-          </div>
-        </div>
-      </div>
 
-      <div className="auth-panel auth-panel--form">
-        <div className="auth-card-heading">
-          <p className="eyebrow">Create account</p>
-          <h2>Set up your profile</h2>
-        </div>
-
-        <form onSubmit={onSubmit} className="form-grid">
+        <form onSubmit={onSubmit} className="auth-form" noValidate>
           <div className="field-pair">
-            <label>
-              First name
+            <div className="field-group">
+              <label htmlFor="register-firstName">First name</label>
               <input
+                id="register-firstName"
                 type="text"
                 value={form.firstName}
-                minLength={2}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, firstName: event.target.value }))
-                }
+                onChange={(event) => updateField("firstName", event.target.value)}
+                autoComplete="given-name"
                 aria-invalid={Boolean(fieldErrors.firstName)}
+                aria-describedby={describedBy("firstName")}
                 required
               />
-              {fieldErrors.firstName ? <p className="field-error">{fieldErrors.firstName}</p> : null}
-            </label>
+              {fieldError("firstName")}
+            </div>
 
-            <label>
-              Last name
+            <div className="field-group">
+              <label htmlFor="register-lastName">Last name</label>
               <input
+                id="register-lastName"
                 type="text"
                 value={form.lastName}
-                minLength={2}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, lastName: event.target.value }))
-                }
+                onChange={(event) => updateField("lastName", event.target.value)}
+                autoComplete="family-name"
                 aria-invalid={Boolean(fieldErrors.lastName)}
+                aria-describedby={describedBy("lastName")}
                 required
               />
-              {fieldErrors.lastName ? <p className="field-error">{fieldErrors.lastName}</p> : null}
-            </label>
+              {fieldError("lastName")}
+            </div>
           </div>
 
-          <label>
-            Email
+          <div className="field-group">
+            <label htmlFor="register-email">Email address</label>
             <input
+              id="register-email"
               type="email"
               value={form.email}
-              onChange={(event) =>
-                setForm((current) => ({ ...current, email: event.target.value }))
-              }
+              onChange={(event) => updateField("email", event.target.value)}
+              placeholder="you@example.com"
+              autoComplete="email"
               aria-invalid={Boolean(fieldErrors.email)}
+              aria-describedby={describedBy("email")}
               required
             />
-            {fieldErrors.email ? <p className="field-error">{fieldErrors.email}</p> : null}
-          </label>
+            {fieldError("email")}
+          </div>
 
-          <label>
-            Password
-            <input
-              type="password"
-              value={form.password}
-              minLength={8}
-              onChange={(event) =>
-                setForm((current) => ({ ...current, password: event.target.value }))
-              }
-              aria-invalid={Boolean(fieldErrors.password)}
-              required
-            />
-            {fieldErrors.password ? <p className="field-error">{fieldErrors.password}</p> : null}
-          </label>
+          <div className="field-group">
+            <label htmlFor="register-password">Password</label>
+            <div className="password-field">
+              <input
+                id="register-password"
+                type={showPassword ? "text" : "password"}
+                value={form.password}
+                onChange={(event) => updateField("password", event.target.value)}
+                autoComplete="new-password"
+                aria-invalid={Boolean(fieldErrors.password)}
+                aria-describedby={describedBy("password") ?? "register-password-hint"}
+                required
+              />
+              <button
+                type="button"
+                className="password-toggle"
+                onClick={() => setShowPassword((current) => !current)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+              >
+                {showPassword ? "Hide" : "Show"}
+              </button>
+            </div>
+            <p id="register-password-hint" className="field-hint">
+              At least 8 characters.
+            </p>
+            {fieldError("password")}
+          </div>
 
-          <label>
-            Confirm password
+          <div className="field-group">
+            <label htmlFor="register-confirmPassword">Confirm password</label>
             <input
-              type="password"
+              id="register-confirmPassword"
+              type={showPassword ? "text" : "password"}
               value={form.confirmPassword}
-              minLength={8}
-              onChange={(event) =>
-                setForm((current) => ({ ...current, confirmPassword: event.target.value }))
-              }
+              onChange={(event) => updateField("confirmPassword", event.target.value)}
+              autoComplete="new-password"
               aria-invalid={Boolean(fieldErrors.confirmPassword)}
+              aria-describedby={describedBy("confirmPassword")}
               required
             />
-            {fieldErrors.confirmPassword ? <p className="field-error">{fieldErrors.confirmPassword}</p> : null}
-          </label>
+            {fieldError("confirmPassword")}
+          </div>
 
-          <label>
-            Phone (optional)
+          <div className="field-group">
+            <label htmlFor="register-phone">Phone (optional)</label>
             <input
-              type="text"
+              id="register-phone"
+              type="tel"
               value={form.phone}
-              minLength={7}
-              onChange={(event) =>
-                setForm((current) => ({ ...current, phone: event.target.value }))
-              }
+              onChange={(event) => updateField("phone", event.target.value)}
+              autoComplete="tel"
               aria-invalid={Boolean(fieldErrors.phone)}
+              aria-describedby={describedBy("phone")}
             />
-            {fieldErrors.phone ? <p className="field-error">{fieldErrors.phone}</p> : null}
-          </label>
+            {fieldError("phone")}
+          </div>
 
-          {error ? <p className="error-text">{error}</p> : null}
+          {error ? (
+            <p className="error-text auth-form-error" role="alert">
+              {error}
+            </p>
+          ) : null}
 
-          <button className="button" type="submit" disabled={isSubmitting}>
+          <button className="button auth-submit" type="submit" disabled={isSubmitting}>
             {isSubmitting ? "Creating account..." : "Create account"}
           </button>
         </form>
 
-        <p className="muted-text auth-switcher">
-          Already registered? <Link to="/login">Sign in</Link>
+        <p className="auth-switcher">
+          Already registered? <Link to={`/login${nextQuery}`}>Sign in</Link>
+        </p>
+        <p className="auth-switcher auth-switcher--home">
+          <Link to="/">Back to home</Link>
         </p>
       </div>
     </section>

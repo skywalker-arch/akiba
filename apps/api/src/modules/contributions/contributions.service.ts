@@ -24,6 +24,9 @@ import {
   RejectContributionDto,
 } from './dto/create-contribution.dto';
 
+const DEFAULT_TRANSACTIONS_LIMIT = 500;
+const MAX_TRANSACTIONS_LIMIT = 1000;
+
 @Injectable()
 export class ContributionsService {
   constructor(
@@ -631,8 +634,19 @@ export class ContributionsService {
 
   async getUserTransactions(
     userId: string,
-    filters?: { type?: string; status?: string; groupId?: string },
+    filters?: {
+      type?: string;
+      status?: string;
+      groupId?: string;
+      limit?: number | string;
+    },
   ) {
+    const requestedLimit = Number(filters?.limit);
+    const limit =
+      Number.isInteger(requestedLimit) && requestedLimit > 0
+        ? Math.min(requestedLimit, MAX_TRANSACTIONS_LIMIT)
+        : DEFAULT_TRANSACTIONS_LIMIT;
+
     const memberships = await this.prisma.groupMembership.findMany({
       where: {
         userId,
@@ -664,19 +678,8 @@ export class ContributionsService {
     };
 
     if (filters?.groupId) {
-      const membership = await this.prisma.groupMembership.findUnique({
-        where: {
-          userId_groupId: {
-            userId,
-            groupId: filters.groupId,
-          },
-        },
-        select: { id: true },
-      });
-
-      if (!membership) {
-        throw new ForbiddenException('You are not a member of this group');
-      }
+      // A member who has LEFT a group must not be able to read its ledger.
+      await this.ensureGroupMember(userId, filters.groupId);
 
       where.wallet = {
         groupId: filters.groupId,
@@ -709,6 +712,7 @@ export class ContributionsService {
 
     const transactions = await this.prisma.transaction.findMany({
       where,
+      take: limit,
       orderBy: {
         occurredAt: 'desc',
       },

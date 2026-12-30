@@ -1,16 +1,14 @@
-import { Type } from 'class-transformer';
 import {
   IsOptional,
-  IsPositive,
   IsString,
   MaxLength,
   MinLength,
 } from 'class-validator';
+import { MoneyAmount } from '../../../common/decorators/money-amount.decorator';
 
 export class DisburseLoanDto {
   @IsOptional()
-  @Type(() => Number)
-  @IsPositive()
+  @MoneyAmount()
   amount?: number;
 
   @IsString()

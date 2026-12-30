@@ -9,16 +9,50 @@
   --foreground: #12231b;
   --muted: #5d6d66;
   --muted-strong: #34473f;
-  --primary: #153d2e;
-  --primary-soft: #eaf3ee;
-  --accent: #dfead7;
+  --primary: #1b6b45;
+  --primary-soft: #e6f4ec;
+  --accent: #e3efd6;
+
+  /* Warm secondaries: terracotta, soft gold, deep teal */
+  --terracotta: #b9552f;
+  --terracotta-soft: #fbe9e1;
+  --gold: #b9811a;
+  --gold-soft: #fbf0d4;
+  --teal: #0e6468;
+  --teal-soft: #dcf0ef;
   --success-soft: #eaf7f0;
   --success: #0f6a52;
   --warning-soft: #fff4dd;
   --warning: #9b6a00;
   --error-soft: #fdeae8;
   --error: #c43d2d;
-  --shadow: 0 18px 40px rgba(18, 34, 27, 0.08);
+  --shadow: 0 10px 28px rgba(60, 40, 20, 0.07);
+
+  /* Typography */
+  --font-sans: "Avenir Next", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --font-serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+
+  /* Shell and dashboard surfaces */
+  --bg-page: #f5f1ea;
+  --bg-subtle: #eee4d7;
+  --surface-base: #fffdfb;
+  --surface-soft-solid: #f8f4ef;
+  --line-soft: rgba(19, 43, 35, 0.12);
+  --line-strong: rgba(19, 43, 35, 0.2);
+  --text-strong: #15261f;
+  --text-muted: #586b63;
+  --brand-forest: #1f6e49;
+  --brand-forest-ink: #144a30;
+  --brand-mint: #dff1e5;
+
+  /* Status colours */
+  --status-positive-bg: #eaf7f0;
+  --status-positive-text: #1a5b46;
+  --status-warning-bg: #fff2d9;
+  --status-warning-text: #8a650d;
+  --status-negative-bg: #fceae7;
+  --status-negative-text: #8b342d;
+  --shadow-soft: 0 8px 20px rgba(60, 40, 20, 0.06);
 }
 
 * {
@@ -416,6 +450,37 @@ textarea:disabled {
   font-weight: 700;
 }
 
+.auth-switcher a:hover {
+  text-decoration: underline;
+}
+
+.auth-switcher--home {
+  margin-top: 0.35rem;
+  font-size: 0.82rem;
+}
+
+.auth-card--wide {
+  width: min(100%, 540px);
+}
+
+.auth-card--wide .field-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.field-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+@media (max-width: 480px) {
+  .auth-card--wide .field-pair {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 620px) {
   .auth-page {
     padding: 1rem 0.75rem 1.5rem;
@@ -432,8 +497,8 @@ textarea:disabled {
   justify-content: space-between;
   gap: 1rem;
   padding: 1.4rem 1.35rem;
-  background: linear-gradient(135deg, rgba(21, 61, 46, 0.98), rgba(18, 46, 38, 0.92));
-  border-color: rgba(18, 46, 38, 0.76);
+  background: linear-gradient(135deg, #1f7a4d 0%, #17603d 60%, #0e6468 100%);
+  border-color: rgba(20, 74, 48, 0.6);
   color: white;
 }
 
@@ -1101,29 +1166,6 @@ textarea {
 }
 
 /* Premium shell and dashboard overrides */
-:root {
-  --font-sans: "Avenir Next", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
-  --font-serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
-  --bg-page: #f5f1ea;
-  --bg-subtle: #eee4d7;
-  --surface-base: #fffdfb;
-  --surface-soft-solid: #f8f4ef;
-  --line-soft: rgba(19, 43, 35, 0.12);
-  --line-strong: rgba(19, 43, 35, 0.2);
-  --text-strong: #15261f;
-  --text-muted: #586b63;
-  --brand-forest: #1e4d41;
-  --brand-forest-ink: #123328;
-  --brand-mint: #dfeee7;
-  --status-positive-bg: #eaf7f0;
-  --status-positive-text: #1a5b46;
-  --status-warning-bg: #fff2d9;
-  --status-warning-text: #8a650d;
-  --status-negative-bg: #fceae7;
-  --status-negative-text: #8b342d;
-  --shadow-soft: 0 14px 30px rgba(18, 30, 25, 0.06);
-}
-
 body {
   font-family: var(--font-sans);
   background: linear-gradient(180deg, var(--bg-page) 0%, #f7f3ec 100%);
@@ -1399,6 +1441,37 @@ body {
   display: grid;
   grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr);
   gap: 1rem;
+}
+
+.dashboard-notice {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 0.7rem 0.9rem;
+  border-radius: 12px;
+  border: 1px solid var(--line-soft);
+  background: var(--surface-soft-solid);
+  color: var(--text-muted);
+  font-size: 0.88rem;
+}
+
+.dashboard-notice--warning {
+  background: var(--status-warning-bg);
+  border-color: transparent;
+  color: var(--status-warning-text);
+}
+
+.text-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 700;
+  color: var(--brand-forest);
+  cursor: pointer;
+}
+
+.text-link:hover {
+  text-decoration: underline;
 }
 
 .overview-main {

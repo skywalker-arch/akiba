@@ -5,7 +5,6 @@ import {
   IsInt,
   IsISO8601,
   IsOptional,
-  IsPositive,
   IsString,
   Length,
   Max,
@@ -14,6 +13,7 @@ import {
   MinLength,
 } from 'class-validator';
 import { ScheduleFrequency } from '@prisma/client';
+import { MoneyAmount } from '../../../common/decorators/money-amount.decorator';
 
 export class UpdateContributionScheduleDto {
   @IsOptional()
@@ -23,8 +23,7 @@ export class UpdateContributionScheduleDto {
   name?: string;
 
   @IsOptional()
-  @Type(() => Number)
-  @IsPositive()
+  @MoneyAmount()
   amount?: number;
 
   @IsOptional()
