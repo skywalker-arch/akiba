@@ -3,6 +3,24 @@ import { Link, useSearchParams } from "react-router";
 import { notificationsApi } from "../lib/api";
 import { useAuth } from "../context/auth-context";
 import type { NotificationItem, NotificationPreference } from "../types/api";
+import { EmptyState } from "../components/empty-state";
+import "../styles/brand.css";
+
+const actionLabels: Record<string, string> = {
+  CONTRIBUTION_DUE: "Pay now",
+  CONTRIBUTION_OVERDUE: "Pay now",
+  CONTRIBUTION_POSTED: "View contribution",
+  LOAN_STATUS: "View loan",
+  SYSTEM: "Open",
+};
+
+const typePillClass: Record<string, string> = {
+  CONTRIBUTION_DUE: "status-pill--warning",
+  CONTRIBUTION_OVERDUE: "status-pill--negative",
+  CONTRIBUTION_POSTED: "status-pill--positive",
+  LOAN_STATUS: "status-pill--neutral",
+  SYSTEM: "status-pill--neutral",
+};
 
 const typeLabels: Record<string, string> = {
   CONTRIBUTION_DUE: "Contribution due",
@@ -205,6 +223,27 @@ export function NotificationsPage() {
 
         <p className="muted-text">Unread: {unreadCount}</p>
 
+        {preferences && (!preferences.contributionDueEnabled || !preferences.contributionOverdueEnabled) ? (
+          <p className="notice-card" role="status">
+            <span>Reminders for contributions that are due or overdue are switched off, so you may miss a deadline.</span>
+            <button
+              type="button"
+              className="button button-secondary"
+              disabled={isSavingPreferences}
+              onClick={() => {
+                if (!preferences.contributionDueEnabled) {
+                  void updatePreference("contributionDueEnabled", true);
+                }
+                if (!preferences.contributionOverdueEnabled) {
+                  void updatePreference("contributionOverdueEnabled", true);
+                }
+              }}
+            >
+              Turn them on
+            </button>
+          </p>
+        ) : null}
+
         {preferences ? (
           <div className="empty-state empty-state--compact" style={{ marginBottom: "0.8rem" }}>
             <strong>Reminder preferences</strong>
@@ -272,10 +311,12 @@ export function NotificationsPage() {
         {error ? <p className="error-text">{error}</p> : null}
 
         {items.length === 0 ? (
-          <div className="empty-state empty-state--compact">
-            <strong>No notifications</strong>
-            <span>New reminders and status updates will appear here.</span>
-          </div>
+          <EmptyState
+            art="bell"
+            compact
+            title={showUnreadOnly ? "You are all caught up" : "No notifications yet"}
+            description="Reminders, approvals and loan updates will appear here."
+          />
         ) : (
           <ul className="transaction-list">
             {items.map((item) => (
@@ -298,7 +339,7 @@ export function NotificationsPage() {
                   <span className={`status-pill ${item.isRead ? "status-pill--neutral" : "status-pill--warning"}`}>
                     {item.isRead ? "Read" : "Unread"}
                   </span>
-                  <span className="status-pill status-pill--neutral">
+                  <span className={`status-pill ${typePillClass[item.type] ?? "status-pill--neutral"}`}>
                     {typeLabels[item.type] ?? item.type}
                   </span>
                   {!item.isRead ? (
@@ -310,8 +351,8 @@ export function NotificationsPage() {
                       Mark read
                     </button>
                   ) : null}
-                  <Link className="text-link" to={getNotificationLink(item)}>
-                    Open
+                  <Link className="button" to={getNotificationLink(item)}>
+                    {actionLabels[item.type] ?? "Open"}
                   </Link>
                 </div>
               </li>

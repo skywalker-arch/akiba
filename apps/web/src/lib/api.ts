@@ -436,9 +436,13 @@ export const financeApi = {
   },
   getUserTransactions(
     token: string,
-    filters?: { type?: string; status?: string; groupId?: string },
+    filters?: { type?: string; status?: string; groupId?: string; limit?: number },
   ) {
     const params = new URLSearchParams();
+
+    if (filters?.limit) {
+      params.set("limit", String(filters.limit));
+    }
 
     if (filters?.type) {
       params.set("type", filters.type);

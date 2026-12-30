@@ -1,8 +1,10 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router";
 import { useAuth } from "../context/auth-context";
+import { ActionDialog } from "../components/action-dialog";
 import { contributionsApi, groupsApi, usersApi } from "../lib/api";
 import type { Contribution, GroupDetails } from "../types/api";
+import { formatMoney } from "../lib/format";
 
 const contributionStatusLabels: Record<string, string> = {
   PENDING: "Pending",
@@ -10,12 +12,6 @@ const contributionStatusLabels: Record<string, string> = {
   REJECTED: "Rejected",
   REVERSED: "Reversed",
 };
-
-const formatMoney = (amount: number, currency = "KES") =>
-  `${currency} ${amount.toLocaleString("en-KE", {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  })}`;
 
 export function GroupContributionsPage() {
   const { groupId } = useParams();
@@ -30,6 +26,7 @@ export function GroupContributionsPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isApprovingId, setIsApprovingId] = useState<string | null>(null);
   const [isRejectingId, setIsRejectingId] = useState<string | null>(null);
+  const [rejectTargetId, setRejectTargetId] = useState<string | null>(null);
   const [form, setForm] = useState({
     amount: "",
     currency: "KES",
@@ -142,13 +139,8 @@ export function GroupContributionsPage() {
     }
   }
 
-  async function handleReject(contributionId: string) {
+  async function handleReject(contributionId: string, reason: string) {
     if (!token || !groupId) {
-      return;
-    }
-
-    const reason = window.prompt("Why is this payment rejected?");
-    if (!reason || !reason.trim()) {
       return;
     }
 
@@ -159,9 +151,10 @@ export function GroupContributionsPage() {
       await contributionsApi.rejectContribution(token, groupId, contributionId, reason.trim());
       await refresh();
     } catch (submitError) {
-      setError(
-        submitError instanceof Error ? submitError.message : "Failed to reject contribution",
-      );
+      const message =
+        submitError instanceof Error ? submitError.message : "Failed to reject contribution";
+      setError(message);
+      throw new Error(message);
     } finally {
       setIsRejectingId(null);
     }
@@ -271,7 +264,7 @@ export function GroupContributionsPage() {
                     <button
                       type="button"
                       className="button button-secondary"
-                      onClick={() => handleReject(item.id)}
+                      onClick={() => setRejectTargetId(item.id)}
                       disabled={isRejectingId === item.id}
                     >
                       {isRejectingId === item.id ? "Rejecting..." : "Reject"}
@@ -335,6 +328,30 @@ export function GroupContributionsPage() {
           </ul>
         ) : null}
       </div>
+
+      <ActionDialog
+        open={rejectTargetId !== null}
+        title="Reject payment claim"
+        description="The member will see this reason."
+        confirmLabel="Reject payment"
+        tone="danger"
+        fields={[
+          {
+            name: "reason",
+            label: "Reason",
+            kind: "textarea",
+            required: true,
+            minLength: 3,
+            maxLength: 500,
+          },
+        ]}
+        onClose={() => setRejectTargetId(null)}
+        onSubmit={async (values) => {
+          if (!rejectTargetId) return;
+          await handleReject(rejectTargetId, values.reason);
+          setRejectTargetId(null);
+        }}
+      />
     </section>
   );
 }

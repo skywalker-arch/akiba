@@ -1,22 +1,18 @@
 import { createBrowserRouter } from "react-router";
 import { ProtectedRoute } from "./components/protected-route";
 import { RouteShell } from "./components/route-shell";
-import { DashboardPage } from "./pages/dashboard-page";
-import { GroupContributionsPage } from "./pages/group-contributions-page";
-import { GroupDetailPage } from "./pages/group-detail-page";
-import { GroupGoalsPage } from "./pages/group-goals-page";
-import { GroupMembersPage } from "./pages/group-members-page";
-import { ContributionSchedulesPage } from "./pages/contribution-schedules-page";
-import { GroupsPage } from "./pages/groups-page";
 import { LandingPage } from "./pages/landing-page";
 import { LoginPage } from "./pages/login-page";
-import { NotFoundPage } from "./pages/not-found-page";
-import { NotificationsPage } from "./pages/notifications-page";
-import { ProfilePage } from "./pages/profile-page";
 import { RegisterPage } from "./pages/register-page";
-import { StatementPage } from "./pages/statement-page";
-import { TransactionsPage } from "./pages/transactions-page";
-import { InvitationAcceptPage } from "./pages/invitation-accept-page";
+import { NotFoundPage } from "./pages/not-found-page";
+
+function RouteLoading() {
+  return (
+    <section className="panel panel-loading" role="status" aria-live="polite">
+      Loading...
+    </section>
+  );
+}
 
 export const router = createBrowserRouter([
   {
@@ -33,57 +29,83 @@ export const router = createBrowserRouter([
   },
   {
     path: "/invite/:token",
-    element: <InvitationAcceptPage />,
+    lazy: async () => ({
+      Component: (await import("./pages/invitation-accept-page")).InvitationAcceptPage,
+    }),
+    HydrateFallback: RouteLoading,
   },
   {
     element: <ProtectedRoute />,
     children: [
       {
         element: <RouteShell />,
+        HydrateFallback: RouteLoading,
         children: [
           {
             path: "/dashboard",
-            element: <DashboardPage />,
+            lazy: async () => ({
+              Component: (await import("./pages/dashboard-page")).DashboardPage,
+            }),
           },
           {
             path: "/groups",
-            element: <GroupsPage />,
+            lazy: async () => ({
+              Component: (await import("./pages/groups-page")).GroupsPage,
+            }),
           },
           {
             path: "/groups/:groupId",
-            element: <GroupDetailPage />,
+            lazy: async () => ({
+              Component: (await import("./pages/group-detail-page")).GroupDetailPage,
+            }),
           },
           {
             path: "/groups/:groupId/contributions",
-            element: <GroupContributionsPage />,
+            lazy: async () => ({
+              Component: (await import("./pages/group-contributions-page")).GroupContributionsPage,
+            }),
           },
           {
             path: "/groups/:groupId/members",
-            element: <GroupMembersPage />,
+            lazy: async () => ({
+              Component: (await import("./pages/group-members-page")).GroupMembersPage,
+            }),
           },
           {
             path: "/groups/:groupId/schedules",
-            element: <ContributionSchedulesPage />,
+            lazy: async () => ({
+              Component: (await import("./pages/contribution-schedules-page")).ContributionSchedulesPage,
+            }),
           },
           {
             path: "/groups/:groupId/goals",
-            element: <GroupGoalsPage />,
+            lazy: async () => ({
+              Component: (await import("./pages/group-goals-page")).GroupGoalsPage,
+            }),
           },
           {
             path: "/transactions",
-            element: <TransactionsPage />,
+            lazy: async () => ({
+              Component: (await import("./pages/transactions-page")).TransactionsPage,
+            }),
           },
           {
             path: "/notifications",
-            element: <NotificationsPage />,
+            lazy: async () => ({
+              Component: (await import("./pages/notifications-page")).NotificationsPage,
+            }),
           },
           {
             path: "/profile",
-            element: <ProfilePage />,
+            lazy: async () => ({
+              Component: (await import("./pages/profile-page")).ProfilePage,
+            }),
           },
           {
             path: "/statement",
-            element: <StatementPage />,
+            lazy: async () => ({
+              Component: (await import("./pages/statement-page")).StatementPage,
+            }),
           },
         ],
       },

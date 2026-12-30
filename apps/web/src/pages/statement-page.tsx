@@ -3,12 +3,16 @@ import { Link } from "react-router";
 import { useAuth } from "../context/auth-context";
 import { usersApi } from "../lib/api";
 import type { PersonalStatement } from "../types/api";
-
-const formatMoney = (amount: number, currency = "KES") =>
-  `${currency} ${amount.toLocaleString("en-KE", {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  })}`;
+import { formatMoney } from "../lib/format";
+import { EmptyState } from "../components/empty-state";
+import {
+  formatDateTime,
+  signedTransactionAmount,
+  statusPillClass,
+  transactionStatusLabels,
+  transactionTypeLabels,
+} from "../lib/transactions";
+import "../styles/brand.css";
 
 export function StatementPage() {
   const { token, logout } = useAuth();
@@ -63,6 +67,50 @@ export function StatementPage() {
 
   const currentYear = today.getFullYear();
   const years = [currentYear - 1, currentYear, currentYear + 1];
+  const [shareMessage, setShareMessage] = useState<string | null>(null);
+
+  const periodLabel = `${months[month - 1]?.label ?? ""} ${year}`;
+
+  const summaryText = statement
+    ? [
+        `Akiba statement - ${periodLabel}`,
+        `Posted contributions: ${formatMoney(statement.contributions.postedTotal)}`,
+        `Loans paid out: ${formatMoney(statement.loans.disbursedTotal)}`,
+        `Loan repaid: ${formatMoney(statement.loans.repaidTotal)}`,
+        `Outstanding loan balance: ${formatMoney(statement.loans.outstandingTotal)}`,
+      ].join("\n")
+    : "";
+
+  async function handleShare() {
+    if (!summaryText) {
+      return;
+    }
+
+    try {
+      if (typeof navigator.share === "function") {
+        await navigator.share({ title: `Akiba statement - ${periodLabel}`, text: summaryText });
+        return;
+      }
+
+      await navigator.clipboard.writeText(summaryText);
+      setShareMessage("Summary copied. Paste it into WhatsApp or email.");
+    } catch (shareError) {
+      if (shareError instanceof DOMException && shareError.name === "AbortError") {
+        return;
+      }
+      setShareMessage("Sharing is not available in this browser. Use Print / save as PDF instead.");
+    }
+  }
+
+  const chartBars = statement
+    ? [
+        { label: "Posted", value: statement.contributions.postedTotal },
+        { label: "Paid out", value: statement.loans.disbursedTotal },
+        { label: "Repaid", value: statement.loans.repaidTotal },
+        { label: "Owed", value: statement.loans.outstandingTotal },
+      ]
+    : [];
+  const chartMax = Math.max(...chartBars.map((bar) => Number(bar.value) || 0), 0);
 
   return (
     <section className="stack">
@@ -107,6 +155,16 @@ export function StatementPage() {
           </label>
         </div>
 
+        <div className="inline-actions no-print">
+          <button type="button" className="button" onClick={() => window.print()} disabled={!statement}>
+            Print / save as PDF
+          </button>
+          <button type="button" className="button button-secondary" onClick={() => void handleShare()} disabled={!statement}>
+            Share summary
+          </button>
+        </div>
+        {shareMessage ? <p className="muted-text" role="status">{shareMessage}</p> : null}
+
         {isLoading ? <p className="muted-text">Loading statement...</p> : null}
         {error ? <p className="error-text">{error}</p> : null}
 
@@ -142,6 +200,23 @@ export function StatementPage() {
               </div>
             </div>
 
+            <div className="panel" style={{ marginTop: "0.8rem" }} aria-label="Summary chart">
+              <div className="section-header">
+                <h2>{periodLabel} at a glance</h2>
+              </div>
+              <div className="month-bars">
+                {chartBars.map((bar) => (
+                  <div key={bar.label} className="month-bars__item" title={`${bar.label}: ${formatMoney(bar.value)}`}>
+                    <span
+                      className="month-bars__bar"
+                      style={{ height: `${chartMax > 0 ? Math.max((Number(bar.value) / chartMax) * 100, 3) : 3}%` }}
+                    />
+                    <span className="month-bars__label">{bar.label}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
             <div className="panel" style={{ marginTop: "0.8rem" }}>
               <div className="section-header">
                 <h2>My group memberships</h2>
@@ -173,37 +248,39 @@ export function StatementPage() {
               </div>
 
               {statement.transactions.length === 0 ? (
-                <div className="empty-state empty-state--compact">
-                  <strong>No transactions in this period</strong>
-                  <span>Try another month or year to review your activity.</span>
-                </div>
+                <EmptyState
+                  art="ledger"
+                  compact
+                  title="No transactions in this period"
+                  description="Try another month or year to review your activity."
+                />
               ) : (
                 <ul className="transaction-list">
-                  {statement.transactions.map((item) => (
-                    <li key={item.id} className="transaction-item">
-                      <div className="transaction-meta">
-                        <span className="transaction-type">{item.type}</span>
-                        <span className="muted-text">{item.group?.name ?? "Group wallet"}</span>
-                        <span className="muted-text">
-                          {new Date(item.occurredAt).toLocaleString("en-KE", {
-                            day: "numeric",
-                            month: "short",
-                            year: "numeric",
-                            hour: "numeric",
-                            minute: "2-digit",
-                          })}
-                        </span>
-                        <span className="muted-text">{item.description ?? "No description"}</span>
-                      </div>
+                  {statement.transactions.map((item) => {
+                    const signed = signedTransactionAmount(item.type, item.amount);
+                    const status = item.status;
 
-                      <div className="transaction-summary">
-                        <span className="transaction-amount">
-                          {formatMoney(item.amount, item.currency)}
-                        </span>
-                        <span className="status-pill status-pill--neutral">{item.status}</span>
-                      </div>
-                    </li>
-                  ))}
+                    return (
+                      <li key={item.id} className="transaction-item">
+                        <div className="transaction-meta">
+                          <span className="transaction-type">{transactionTypeLabels[item.type] ?? item.type}</span>
+                          <span className="muted-text">{item.group?.name ?? "Group wallet"}</span>
+                          <span className="muted-text">{formatDateTime(item.occurredAt)}</span>
+                          <span className="muted-text">{item.description ?? "No description"}</span>
+                        </div>
+
+                        <div className="transaction-summary">
+                          <span className={`transaction-amount ${signed >= 0 ? "positive" : "negative"}`}>
+                            {signed >= 0 ? "+" : "-"}
+                            {formatMoney(Math.abs(signed), item.currency)}
+                          </span>
+                          <span className={`status-pill ${statusPillClass(status)}`}>
+                            {transactionStatusLabels[status] ?? status}
+                          </span>
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </div>

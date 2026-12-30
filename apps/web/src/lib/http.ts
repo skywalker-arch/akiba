@@ -12,6 +12,13 @@ export class ApiError extends Error {
 
 type HttpMethod = "GET" | "POST" | "PATCH" | "DELETE";
 
+let unauthorizedHandler: (() => void) | null = null;
+
+/** Registers a callback fired when an authenticated request returns 401. */
+export function setUnauthorizedHandler(handler: (() => void) | null) {
+  unauthorizedHandler = handler;
+}
+
 type RequestOptions = {
   method?: HttpMethod;
   token?: string | null;
@@ -41,6 +48,10 @@ export async function apiRequest<T>(
     : await response.text();
 
   if (!response.ok) {
+    if (response.status === 401 && options.token) {
+      unauthorizedHandler?.();
+    }
+
     const message =
       typeof payload === "object" && payload !== null && "message" in payload
         ? String((payload as { message: string }).message)

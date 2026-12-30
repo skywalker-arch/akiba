@@ -11,6 +11,7 @@ import {
   setAccessToken,
 } from "../lib/auth-storage";
 import { authApi } from "../lib/api";
+import { setUnauthorizedHandler } from "../lib/http";
 
 type AuthContextValue = {
   token: string | null;
@@ -57,6 +58,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       isMounted = false;
     };
+  }, []);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      clearAccessToken();
+      setToken(null);
+    });
+
+    return () => setUnauthorizedHandler(null);
   }, []);
 
   const value = useMemo<AuthContextValue>(

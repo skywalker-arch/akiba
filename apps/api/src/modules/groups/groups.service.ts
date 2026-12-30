@@ -262,7 +262,47 @@ export class GroupsService {
       },
     });
 
-    return Promise.all(goals.map((goal) => this.enrichGoalWithProgress(goal)));
+    return this.enrichGoalsWithProgress(goals);
+  }
+
+  /**
+   * Computes progress for many goals of one group using a single contribution
+   * query (instead of one aggregate per goal). Sums use Decimal arithmetic.
+   */
+  private async enrichGoalsWithProgress(goals: GoalWithMilestones[]) {
+    if (goals.length === 0) {
+      return [];
+    }
+
+    const now = new Date();
+    const earliestStart = goals.reduce(
+      (min, goal) => (goal.startDate < min ? goal.startDate : min),
+      goals[0].startDate,
+    );
+
+    const contributions = await this.prisma.contribution.findMany({
+      where: {
+        status: ContributionStatus.POSTED,
+        membership: { groupId: goals[0].groupId },
+        contributedAt: { gte: earliestStart, lte: now },
+      },
+      select: { amount: true, currency: true, contributedAt: true },
+    });
+
+    return Promise.all(
+      goals.map((goal) => {
+        const total = contributions.reduce(
+          (sum, contribution) =>
+            contribution.currency === goal.currency &&
+            contribution.contributedAt >= goal.startDate
+              ? sum.plus(contribution.amount)
+              : sum,
+          new Prisma.Decimal(0),
+        );
+
+        return this.enrichGoalWithProgress(goal, Number(total));
+      }),
+    );
   }
 
   async createGoal(userId: string, groupId: string, input: CreateSavingsGoalDto) {
@@ -1493,27 +1533,35 @@ export class GroupsService {
     return membership;
   }
 
-  private async enrichGoalWithProgress(goal: GoalWithMilestones) {
+  private async enrichGoalWithProgress(
+    goal: GoalWithMilestones,
+    precomputedAmount?: number,
+  ) {
     const now = new Date();
 
-    const aggregate = await this.prisma.contribution.aggregate({
-      where: {
-        status: ContributionStatus.POSTED,
-        currency: goal.currency,
-        membership: {
-          groupId: goal.groupId,
-        },
-        contributedAt: {
-          gte: goal.startDate,
-          lte: now,
-        },
-      },
-      _sum: {
-        amount: true,
-      },
-    });
+    let currentAmount = precomputedAmount;
 
-    const currentAmount = Number(aggregate._sum.amount ?? 0);
+    if (currentAmount === undefined) {
+      const aggregate = await this.prisma.contribution.aggregate({
+        where: {
+          status: ContributionStatus.POSTED,
+          currency: goal.currency,
+          membership: {
+            groupId: goal.groupId,
+          },
+          contributedAt: {
+            gte: goal.startDate,
+            lte: now,
+          },
+        },
+        _sum: {
+          amount: true,
+        },
+      });
+
+      currentAmount = Number(aggregate._sum.amount ?? 0);
+    }
+
     const targetAmount = Number(goal.targetAmount);
     const achieved = currentAmount >= targetAmount;
     const remainingAmount = Math.max(0, targetAmount - currentAmount);

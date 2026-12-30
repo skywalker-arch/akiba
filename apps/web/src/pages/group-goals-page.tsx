@@ -4,12 +4,7 @@ import { useAuth } from "../context/auth-context";
 import { useToast } from "../context/toast-context";
 import { groupsApi, usersApi } from "../lib/api";
 import type { GroupDetails, GroupSavingsGoal } from "../types/api";
-
-const formatMoney = (amount: number, currency = "KES") =>
-  `${currency} ${amount.toLocaleString("en-KE", {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  })}`;
+import { formatMoney } from "../lib/format";
 
 const statusPillClassByStatus: Record<GroupSavingsGoal["status"], string> = {
   ON_TRACK: "status-pill--neutral",

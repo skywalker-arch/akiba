@@ -8,6 +8,7 @@ import type {
   GroupDetails,
   ScheduleFrequency,
 } from "../types/api";
+import { formatMoney } from "../lib/format";
 
 const frequencyOptions: Array<{ value: ScheduleFrequency; label: string }> = [
   { value: "WEEKLY", label: "Weekly" },
@@ -25,12 +26,6 @@ const dayNames = [
   "Friday",
   "Saturday",
 ];
-
-const formatMoney = (amount: number, currency = "KES") =>
-  `${currency} ${amount.toLocaleString("en-KE", {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  })}`;
 
 export function ContributionSchedulesPage() {
   const { groupId } = useParams();
